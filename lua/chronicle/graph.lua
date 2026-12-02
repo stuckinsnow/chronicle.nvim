@@ -23,7 +23,9 @@ end
 ---@return string, string
 local function node_glyph(node, lane_col)
   local icons = config.options.icons
-  if node.is_current then
+  if node.is_virtual_git then
+    return icons.git or "󰊢", "ChronicleGitBadge"
+  elseif node.is_current then
     return icons.current, "ChronicleCurrent"
   elseif node.save then
     return icons.saved, "ChronicleSaved"
@@ -68,16 +70,49 @@ local function push_seg(parts, hls, row0, byte_pos, text, hl)
   return next_pos
 end
 
----Append a 5-block proportional diffstat bar (`▪▪▪▪▪`) to right-aligned virt_text chunks.
+---Append tight, dynamically aligned +added -removed diffstat to right-aligned virt_text chunks.
+---@param virt { [1]: string, [2]: string }[]
+---@param node ChronicleNode
+---@param col_widths { add_w: integer, del_w: integer }
+local function append_diffstat_virt(virt, node, col_widths)
+  if config.options.diffstat_position ~= "right" then
+    return
+  end
+  local add_w = col_widths.add_w
+  local del_w = col_widths.del_w
+  local total_w = (add_w > 0 and (add_w + 1) or 0) + (del_w > 0 and (del_w + 1) or 0)
+  if total_w == 0 then
+    return
+  end
+  if not node.meta_done or node.seq == 0 or (node.added == 0 and node.removed == 0) then
+    table.insert(virt, { string.rep(" ", total_w), "Normal" })
+    return
+  end
+  if add_w > 0 then
+    local add_str = node.added > 0 and string.format("%" .. add_w .. "s", "+" .. node.added) or string.rep(" ", add_w)
+    table.insert(virt, { add_str .. " ", node.added > 0 and "ChronicleStatAdd" or "Normal" })
+  end
+  if del_w > 0 then
+    local del_str = node.removed > 0 and string.format("%" .. del_w .. "s", "-" .. node.removed) or string.rep(" ", del_w)
+    table.insert(virt, { del_str .. " ", node.removed > 0 and "ChronicleStatDel" or "Normal" })
+  end
+end
+
+---Append a fixed-width 5-block proportional diffstat bar (`▪▪▪▪▪`) to right-aligned virt_text chunks.
 ---@param virt { [1]: string, [2]: string }[]
 ---@param node ChronicleNode
 local function append_diff_bar_virt(virt, node)
-  if not config.options.show_diff_bar or not node.meta_done or node.seq == 0 then
+  if not config.options.show_diff_bar then
+    return
+  end
+  if not node.meta_done or node.seq == 0 then
+    table.insert(virt, { "      ", "Normal" })
     return
   end
   local added, removed = node.added, node.removed
   local total = added + removed
   if total == 0 then
+    table.insert(virt, { "      ", "Normal" })
     return
   end
   local width = 5
@@ -102,13 +137,28 @@ end
 ---@param node ChronicleNode
 ---@param now integer
 ---@param style string
+---@param col_widths { add_w: integer, del_w: integer }
 ---@param parts string[]
 ---@param hls table[]
 ---@param row0 integer
 ---@param byte_pos integer
 ---@return integer, { [1]: string, [2]: string }[]
-local function append_meta(node, now, style, parts, hls, row0, byte_pos)
+local function append_meta(node, now, style, col_widths, parts, hls, row0, byte_pos)
   byte_pos = push_seg(parts, hls, row0, byte_pos, " ", nil)
+  local stat_right = (config.options.diffstat_position == "right")
+
+  if node.is_virtual_git then
+    byte_pos = push_seg(parts, hls, row0, byte_pos, "git HEAD", "ChronicleGitBadge")
+    local virt = {}
+    if style == "timeline" then
+      table.insert(virt, { "HEAD  ", "ChronicleGitBadge" })
+    end
+    table.insert(virt, { "[git] ", "ChronicleGitBadge" })
+    table.insert(virt, { string.format("%4s ", "HEAD"), "ChronicleGitBadge" })
+    append_diffstat_virt(virt, node, col_widths)
+    append_diff_bar_virt(virt, node)
+    return byte_pos, virt
+  end
 
   if style == "timeline" then
     -- Symbol / snippet front-and-center
@@ -127,7 +177,7 @@ local function append_meta(node, now, style, parts, hls, row0, byte_pos)
         byte_pos = push_seg(parts, hls, row0, byte_pos, "edit", "ChronicleSnippet")
       end
 
-      if node.added > 0 or node.removed > 0 then
+      if not stat_right and (node.added > 0 or node.removed > 0) then
         byte_pos = push_seg(parts, hls, row0, byte_pos, "  ", nil)
         if node.added > 0 then
           byte_pos = push_seg(parts, hls, row0, byte_pos, "+" .. node.added, "ChronicleStatAdd")
@@ -143,38 +193,44 @@ local function append_meta(node, now, style, parts, hls, row0, byte_pos)
 
     local virt = {}
     table.insert(virt, { "#" .. node.seq .. "  ", "ChronicleSeq" })
-    local rel = tree_mod.format_relative_time(node.time, now)
-    if node.is_current then
-      table.insert(virt, { "now ", "ChronicleCurrentBadge" })
-      table.insert(virt, { "[cur] ", "ChronicleCurrentBadge" })
-    else
-      table.insert(virt, { rel .. " ", "ChronicleTime" })
+    if node.is_git_head then
+      table.insert(virt, { "[git] ", "ChronicleGitBadge" })
     end
     if node.save then
       table.insert(virt, { "[saved] ", "ChronicleSavedBadge" })
     end
+    if node.is_current then
+      table.insert(virt, { "[cur] ", "ChronicleCurrentBadge" })
+      table.insert(virt, { string.format("%4s ", "now"), "ChronicleCurrentBadge" })
+    else
+      local rel = tree_mod.format_relative_time(node.time, now)
+      table.insert(virt, { string.format("%4s ", rel), "ChronicleTime" })
+    end
+    append_diffstat_virt(virt, node, col_widths)
     append_diff_bar_virt(virt, node)
     return byte_pos, virt
   end
 
-  -- Compact style: diffstat first, then symbol/snippet
+  -- Compact style
   if node.seq == 0 then
     byte_pos = push_seg(parts, hls, row0, byte_pos, "init  ", "ChronicleRoot")
   elseif not node.meta_done then
     byte_pos = push_seg(parts, hls, row0, byte_pos, "…  ", "ChronicleSeq")
-  elseif node.added > 0 or node.removed > 0 then
-    if node.added > 0 then
-      byte_pos = push_seg(parts, hls, row0, byte_pos, "+" .. node.added, "ChronicleStatAdd")
-    end
-    if node.removed > 0 then
+  elseif not stat_right then
+    if node.added > 0 or node.removed > 0 then
       if node.added > 0 then
-        byte_pos = push_seg(parts, hls, row0, byte_pos, " ", nil)
+        byte_pos = push_seg(parts, hls, row0, byte_pos, "+" .. node.added, "ChronicleStatAdd")
       end
-      byte_pos = push_seg(parts, hls, row0, byte_pos, "-" .. node.removed, "ChronicleStatDel")
+      if node.removed > 0 then
+        if node.added > 0 then
+          byte_pos = push_seg(parts, hls, row0, byte_pos, " ", nil)
+        end
+        byte_pos = push_seg(parts, hls, row0, byte_pos, "-" .. node.removed, "ChronicleStatDel")
+      end
+      byte_pos = push_seg(parts, hls, row0, byte_pos, "  ", nil)
+    else
+      byte_pos = push_seg(parts, hls, row0, byte_pos, "±0  ", "ChronicleSeq")
     end
-    byte_pos = push_seg(parts, hls, row0, byte_pos, "  ", nil)
-  else
-    byte_pos = push_seg(parts, hls, row0, byte_pos, "±0  ", "ChronicleSeq")
   end
 
   -- Treesitter symbol or trimmed line snippet
@@ -184,20 +240,26 @@ local function append_meta(node, now, style, parts, hls, row0, byte_pos)
     byte_pos = push_seg(parts, hls, row0, byte_pos, prefix .. node.symbol, "ChronicleSymbol")
   elseif node.snippet then
     byte_pos = push_seg(parts, hls, row0, byte_pos, node.snippet, "ChronicleSnippet")
+  elseif stat_right and node.seq ~= 0 and node.meta_done then
+    byte_pos = push_seg(parts, hls, row0, byte_pos, "edit", "ChronicleSnippet")
   end
 
-  -- Right-aligned virtual text: relative time + badge + optional far-right diff bar
+  -- Right-aligned virtual text: badges -> fixed-width time -> optional far-right diffstat & diff bar
   local virt = {}
-  local rel = tree_mod.format_relative_time(node.time, now)
-  if node.is_current then
-    table.insert(virt, { "now ", "ChronicleCurrentBadge" })
-    table.insert(virt, { "[cur] ", "ChronicleCurrentBadge" })
-  else
-    table.insert(virt, { rel .. " ", "ChronicleTime" })
+  if node.is_git_head then
+    table.insert(virt, { "[git] ", "ChronicleGitBadge" })
   end
   if node.save then
     table.insert(virt, { "[saved] ", "ChronicleSavedBadge" })
   end
+  if node.is_current then
+    table.insert(virt, { "[cur] ", "ChronicleCurrentBadge" })
+    table.insert(virt, { string.format("%4s ", "now"), "ChronicleCurrentBadge" })
+  else
+    local rel = tree_mod.format_relative_time(node.time, now)
+    table.insert(virt, { string.format("%4s ", rel), "ChronicleTime" })
+  end
+  append_diffstat_virt(virt, node, col_widths)
   append_diff_bar_virt(virt, node)
 
   return byte_pos, virt
@@ -220,10 +282,27 @@ function M.render(data, opts)
   local row_to_node = {}
   local current_row = 1
 
+  -- Compute tight column widths for +added and -removed from actual nodes
+  local stat_right = (config.options.diffstat_position == "right")
+  local col_widths = {
+    add_w = stat_right and 2 or 0,
+    del_w = stat_right and 2 or 0,
+  }
+  for _, node in ipairs(data.ordered) do
+    if node.meta_done and node.seq ~= 0 then
+      if node.added > 0 then
+        col_widths.add_w = math.max(col_widths.add_w, #("+" .. node.added))
+      end
+      if node.removed > 0 then
+        col_widths.del_w = math.max(col_widths.del_w, #("-" .. node.removed))
+      end
+    end
+  end
+
   if saved_only then
     local filtered = {}
     for _, node in ipairs(data.ordered) do
-      if node.save or node.is_current or node.seq == 0 then
+      if node.save or node.is_current or node.is_git_head or node.seq == 0 then
         table.insert(filtered, node)
       end
     end
@@ -237,7 +316,7 @@ function M.render(data, opts)
       byte_pos = push_seg(parts, highlights, row0, byte_pos, glyph, ghl)
       byte_pos = push_seg(parts, highlights, row0, byte_pos, " ", nil)
 
-      local _, virt = append_meta(node, now, style, parts, highlights, row0, byte_pos)
+      local _, virt = append_meta(node, now, style, col_widths, parts, highlights, row0, byte_pos)
       table.insert(lines, table.concat(parts))
       table.insert(right_virt, { row = row0, chunks = virt })
       row_to_node[row1] = node
@@ -350,7 +429,7 @@ function M.render(data, opts)
       end
     end
 
-    local _, virt = append_meta(node, now, style, parts, highlights, row0, byte_pos)
+    local _, virt = append_meta(node, now, style, col_widths, parts, highlights, row0, byte_pos)
     table.insert(lines, table.concat(parts))
     table.insert(right_virt, { row = row0, chunks = virt })
     row_to_node[row1] = node

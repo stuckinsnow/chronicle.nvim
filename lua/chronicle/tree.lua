@@ -10,6 +10,8 @@ local M = {}
 ---@field save integer?
 ---@field is_current boolean
 ---@field is_head boolean
+---@field is_git_head? boolean
+---@field is_virtual_git? boolean
 ---@field lines string[]?
 ---@field added integer
 ---@field removed integer
@@ -25,8 +27,9 @@ local M = {}
 ---@field seq_cur integer
 ---@field seq_last integer
 ---@field branch_count integer
----@field nodes table<integer, UndotreeNode>
----@field ordered UndotreeNode[] -- descending by seq (newest first)
+---@field nodes table<integer, ChronicleNode>
+---@field ordered ChronicleNode[] -- descending by seq (newest first)
+---@field git_head_lines string[]?
 
 local SYMBOL_NODE_TYPES = {
   function_declaration = true,
@@ -316,6 +319,42 @@ function M.compute_meta_async(data, opts)
   return stop
 end
 
+---Read the file's git HEAD contents in memory, or nil if not tracked in git.
+---@param bufnr integer
+---@return string[]?, string?
+local function read_git_head(bufnr)
+  if not config.options.show_git_head then
+    return nil, nil
+  end
+  local path = vim.api.nvim_buf_get_name(bufnr)
+  if path == "" then
+    return nil, nil
+  end
+  local full = vim.fn.fnamemodify(path, ":p")
+  local dir = vim.fn.fnamemodify(full, ":h")
+  local git_marker = vim.fs.find(".git", { path = dir, upward = true })[1]
+  if not git_marker then
+    return nil, nil
+  end
+  local root = vim.fn.fnamemodify(git_marker, ":h")
+  local rel = full:sub(#root + 2)
+  if rel == "" then
+    return nil, nil
+  end
+
+  local res = vim.system({ "git", "-C", root, "show", "HEAD:" .. rel }, { text = true }):wait()
+  if res.code ~= 0 or not res.stdout then
+    return nil, nil
+  end
+
+  local stdout = res.stdout
+  if stdout:sub(-1) == "\n" then
+    stdout = stdout:sub(1, -2)
+  end
+  local lines = vim.split(stdout, "\n", { plain = true })
+  return lines, stdout
+end
+
 ---Capture full undo tree data + snapshots for `bufnr` safely.
 ---@param bufnr integer
 ---@param winid integer
@@ -411,6 +450,53 @@ function M.collect(bufnr, winid)
     return nil, "Failed to read undo states: " .. tostring(err)
   end
 
+  -- Check git HEAD and tag matching undo node (or pin virtual HEAD node at bottom)
+  local git_head_lines, git_head_text = read_git_head(bufnr)
+  if git_head_lines and git_head_text then
+    local matched = false
+    for _, node in ipairs(ordered) do
+      if node.lines and table.concat(node.lines, "\n") == git_head_text then
+        node.is_git_head = true
+        matched = true
+        break
+      end
+    end
+    if not matched then
+      local cur_lines = (nodes[seq_cur] and nodes[seq_cur].lines) or {}
+      local cur_text = table.concat(cur_lines, "\n")
+      local added, removed = 0, 0
+      if cur_text ~= git_head_text then
+        local hunks = vim.diff(git_head_text, cur_text, {
+          result_type = "indices",
+          algorithm = "histogram",
+        })
+        for _, h in ipairs(hunks) do
+          removed = removed + h[2]
+          added = added + h[4]
+        end
+      end
+      local git_node = {
+        seq = -1,
+        parent = nil,
+        children = {},
+        time = 0,
+        save = nil,
+        is_current = false,
+        is_head = false,
+        is_git_head = true,
+        is_virtual_git = true,
+        lines = git_head_lines,
+        added = added,
+        removed = removed,
+        symbol = nil,
+        snippet = "git HEAD",
+        meta_done = true,
+      }
+      nodes[-1] = git_node
+      table.insert(ordered, git_node)
+    end
+  end
+
   return {
     bufnr = bufnr,
     winid = winid,
@@ -421,6 +507,7 @@ function M.collect(bufnr, winid)
     branch_count = branch_count,
     nodes = nodes,
     ordered = ordered,
+    git_head_lines = git_head_lines,
   }, nil
 end
 

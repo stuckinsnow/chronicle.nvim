@@ -5,6 +5,10 @@ M.defaults = {
   style = "compact",
   -- Show proportional 5-block green/red diff bar on the far right
   show_diff_bar = true,
+  -- Position of +added -removed diffstat: "left" or "right"
+  diffstat_position = "left",
+  -- Tag matching undo state with [git] (or pin git HEAD at bottom if outside undo history)
+  show_git_head = true,
 
   -- Layout dimensions (fraction of Neovim editor size)
   width = 0.86,
@@ -27,6 +31,7 @@ M.defaults = {
     head = "◎",
     node = "○",
     root = "◇",
+    git = "󰊢",
     symbol = "󰊕",
   },
 
@@ -79,6 +84,7 @@ function M.setup_highlights()
   set("ChronicleTime", { link = "Comment" })
   set("ChronicleSavedBadge", { link = "DiagnosticOk" })
   set("ChronicleCurrentBadge", { link = "DiagnosticInfo" })
+  set("ChronicleGitBadge", { link = "DiagnosticWarn" })
   set("ChronicleSymbol", { link = "Function" })
   set("ChronicleSnippet", { link = "Comment" })
   set("ChronicleStatAdd", { link = "DiffAdd" })

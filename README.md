@@ -2,7 +2,7 @@
 
 A modern, zero-dependency floating two-pane undo history viewer for Neovim.
 
-<img width="1654" height="838" alt="image" src="https://github.com/user-attachments/assets/72040bff-f184-4dbc-b532-d1dc0005e7c3" />
+<img width="1650" height="836" alt="image" src="https://github.com/user-attachments/assets/b76ee18a-51f7-4c51-a4db-d462b0239c99" />
 
 ## Features
 
@@ -39,6 +39,12 @@ require("chronicle").setup({
   -- Show proportional 5-block green/red diff bar (`▪▪▪▪▪`) on the far right
   show_diff_bar = true,
 
+  -- Position of +added -removed diffstat: "left" or "right"
+  diffstat_position = "left",
+
+  -- Tag matching undo state with [git] (or pin git HEAD at bottom if outside undo history)
+  show_git_head = true,
+
   -- Layout dimensions (fraction of Neovim editor size)
   width = 0.86,
   height = 0.80,
@@ -68,6 +74,7 @@ require("chronicle").setup({
     head = "◎",
     node = "○",
     root = "◇",
+    git = "󰊢",
     symbol = "󰊕",
   },
 
@@ -113,5 +120,5 @@ All groups are registered with `default = true` so your colorscheme can override
 - **Chrome:** `ChronicleNormal`, `ChronicleCursorLine`, `ChronicleCursorHidden`, `ChronicleBorder`, `ChronicleTitle`, `ChronicleFooter`, `ChronicleModeActive`, `ChronicleModeInactive`
 - **Graph nodes:** `ChronicleCurrent`, `ChronicleSaved`, `ChronicleHead`, `ChronicleNode`, `ChronicleRoot`
 - **Branches:** `ChronicleBranch1` .. `ChronicleBranch6`
-- **Metadata:** `ChronicleSeq`, `ChronicleTime`, `ChronicleSavedBadge`, `ChronicleCurrentBadge`, `ChronicleSymbol`, `ChronicleSnippet`, `ChronicleStatAdd`, `ChronicleStatDel`
+- **Metadata:** `ChronicleSeq`, `ChronicleTime`, `ChronicleSavedBadge`, `ChronicleCurrentBadge`, `ChronicleGitBadge`, `ChronicleSymbol`, `ChronicleSnippet`, `ChronicleStatAdd`, `ChronicleStatDel`
 - **Diff preview:** `ChronicleDiffAddLine`, `ChronicleDiffDelLine`, `ChronicleDiffAddInline`, `ChronicleDiffDelInline`, `ChronicleDiffAddSign`, `ChronicleDiffDelSign`, `ChronicleDiffHunk`, `ChronicleDiffLineNr`

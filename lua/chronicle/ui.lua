@@ -143,7 +143,12 @@ local function update_preview()
   end
 
   local old_lines, new_lines, label
-  if state.diff_mode == "current" then
+  if node.is_virtual_git then
+    local cur_node = state.data.nodes[state.data.seq_cur]
+    old_lines = node.lines or {}
+    new_lines = (cur_node and cur_node.lines) or {}
+    label = " Diff: git HEAD → Current "
+  elseif state.diff_mode == "current" then
     local cur_node = state.data.nodes[state.data.seq_cur]
     old_lines = (cur_node and cur_node.lines) or {}
     new_lines = node.lines or {}
@@ -358,7 +363,9 @@ local function restore_selected()
   end
 
   vim.api.nvim_buf_call(target_buf, function()
-    if node.seq == 0 then
+    if node.is_virtual_git and node.lines then
+      vim.api.nvim_buf_set_lines(target_buf, 0, -1, false, node.lines)
+    elseif node.seq == 0 then
       vim.cmd("silent! undo 0")
     else
       vim.cmd("silent! undo " .. node.seq)
@@ -522,48 +529,61 @@ function M.open()
 
   hide_cursor()
   attach_keymaps()
+
+  -- Synchronously enrich the initially visible rows so frame 0 has exact column widths & zero layout shift
+  local initial_batch = math.min(#data.ordered, tree_cfg.height, config.options.chunk_size or 50)
+  for i = 1, initial_batch do
+    local node = data.ordered[i]
+    if not node.meta_done then
+      local parent_node = node.parent and data.nodes[node.parent] or nil
+      tree_mod.compute_node_meta(node, parent_node, data.lang)
+    end
+  end
+
   render_tree_buf(false)
 
-  -- Enrich diffstats & Treesitter symbols asynchronously in chunks
-  state.cancel_meta = tree_mod.compute_meta_async(data, {
-    chunk_size = config.options.chunk_size,
-    delay_ms = config.options.chunk_delay_ms,
-    on_chunk = function(done, total)
-      if not state or state.data ~= data then
-        return
-      end
-      state.meta_progress = string.format("[%d/%d]", done, total)
-      render_tree_buf(true)
-    end,
-    on_done = function()
-      if not state or state.data ~= data then
-        return
-      end
-      local total = #data.ordered
-      state.meta_progress = string.format("[%d/%d]", total, total)
-      state.cancel_meta = nil
-      update_tree_chrome()
+  -- Enrich remaining nodes asynchronously in chunks
+  if initial_batch < #data.ordered then
+    state.cancel_meta = tree_mod.compute_meta_async(data, {
+      chunk_size = config.options.chunk_size,
+      delay_ms = config.options.chunk_delay_ms,
+      on_chunk = function(done, total)
+        if not state or state.data ~= data then
+          return
+        end
+        state.meta_progress = string.format("[%d/%d]", done, total)
+        render_tree_buf(true)
+      end,
+      on_done = function()
+        if not state or state.data ~= data then
+          return
+        end
+        local total = #data.ordered
+        state.meta_progress = string.format("[%d/%d]", total, total)
+        state.cancel_meta = nil
+        update_tree_chrome()
 
-      local t = (vim.uv or vim.loop).new_timer()
-      state.clear_progress_timer = t
-      t:start(
-        1000,
-        0,
-        vim.schedule_wrap(function()
-          if not t:is_closing() then
-            t:stop()
-            t:close()
-          end
-          if not state or state.data ~= data then
-            return
-          end
-          state.clear_progress_timer = nil
-          state.meta_progress = nil
-          update_tree_chrome()
-        end)
-      )
-    end,
-  })
+        local t = (vim.uv or vim.loop).new_timer()
+        state.clear_progress_timer = t
+        t:start(
+          1000,
+          0,
+          vim.schedule_wrap(function()
+            if not t:is_closing() then
+              t:stop()
+              t:close()
+            end
+            if not state or state.data ~= data then
+              return
+            end
+            state.clear_progress_timer = nil
+            state.meta_progress = nil
+            update_tree_chrome()
+          end)
+        )
+      end,
+    })
+  end
 
   vim.api.nvim_create_autocmd("CursorMoved", {
     group = aug,
