@@ -2,6 +2,8 @@
 
 A modern, zero-dependency floating two-pane undo history viewer for Neovim.
 
+<img width="1654" height="838" alt="image" src="https://github.com/user-attachments/assets/72040bff-f184-4dbc-b532-d1dc0005e7c3" />
+
 ## Features
 
 - **Floating two-pane modal**: Curved Unicode graph on the left, live Delta-style diff preview on the right.
